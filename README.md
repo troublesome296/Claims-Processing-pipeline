@@ -71,6 +71,12 @@ PYTHONPATH=. .venv/bin/pytest -q      # Unit tests (rules, fraud, validator, M7 
 3. **How did you roll out M7 without breaking in-queue claims?**
    Rules are **versioned by `admission_date`** (`>= 2027-01-01`). Claims already in the queue from 2026 automatically stay on pre-2027 rules. Database migration uses safe `ALTER TABLE` defaults (`claim_type='inpatient'`, `network=1`). Officers can also override `network` status per claim via the workbench (`POST /api/claims/{id}/network`).
 
+## Feature Status & Environment
+- Copy [`.env.example`](.env.example) to `.env` (no secrets are committed).
+- **SOAP Sandbox Test Login**: `sandbox` / `starr-sandbox` (`https://d1zpa9eaxy19y4.cloudfront.net/core`).
+- **M1–M7**: All implemented & verified | **G1–G2**: Evals (field F1, MAE, latency, ₹ cost) & audit log | **Bonus**: Hindi Devanagari extraction, grounded officer chat, Docker Compose on-prem.
+- **AI Usage Log**: Built with AI coding assistance for rapid scaffolding, OCR regex iteration, and documentation; all business rules, edge cases, and evals were verified directly against `gold_set_20.json`, the live SOAP sandbox, and `pytest`.
+
 ## Bonus Features Working Live
 - **Handwritten Hindi (Devanagari) support**: `_normalize_hindi_text()` in `app/ingestion.py` maps Hindi medical/claim labels (`रोगी का नाम`, `भर्ती तिथि`, `छुट्टी तिथि`, `निदान`, `मोतियाबिंद`, `डे केयर`, `कुल राशि`) into structured extraction + optional Ollama `qwen2.5vl:7b` VLM for handwritten pages. Covered by unit test `test_hindi_devanagari_extraction`.
 - **Docker Compose on-prem install** (`Dockerfile`, `docker-compose.yml` with local Ollama service for India data residency).
