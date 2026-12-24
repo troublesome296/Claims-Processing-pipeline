@@ -213,6 +213,25 @@ def api_set_network(claim_id: str, req: NetworkRequest) -> Dict[str, Any]:
     return {"status": "ok", "claim_id": claim_id, "network": req.network, "decision": adj["decision"], "payable_amount": adj["payable_amount"]}
 
 
+@app.get("/api/claims/{claim_id}/reasoning")
+def api_claim_reasoning(claim_id: str) -> Dict[str, Any]:
+    """Returns LLM (or deterministic policy-text fallback) clause reasoning with verbatim citations."""
+    from app.clause_reasoner import reason_clauses_with_citations
+    c = get_claim(claim_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    f = c.get("fields") or {}
+    return reason_clauses_with_citations(
+        claim_id=claim_id,
+        decision=c.get("decision") or "query",
+        claim_type=c.get("claim_type") or "inpatient",
+        payable_amount=float(c.get("payable_amount") or 0.0),
+        citations=c.get("citations") or ["2.1"],
+        diagnosis=f.get("diagnosis") or "",
+        fraud_flags=c.get("fraud_flags") or [],
+    )
+
+
 @app.post("/api/claims/{claim_id}/chat")
 def api_claim_chat(claim_id: str, req: ChatRequest) -> Dict[str, Any]:
     """Grounded officer chat on a single claim's documents and adjudication."""

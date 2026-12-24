@@ -1,6 +1,7 @@
 import json
 import time
 from typing import List
+from app.clause_reasoner import reason_clauses_with_citations
 from app.db import add_audit, upsert_claim
 from app.fraud import detect_fraud_signals
 from app.ingestion import ingest_claim_files
@@ -29,6 +30,15 @@ def process_claim_job(claim_id: str, policy_number: str, files: List[str], netwo
         fraud_flags = detect_fraud_signals(claim_id, fields, ingested["file_hashes"], policy)
         raw_text = "\n".join(p.get("text_preview", "") for p in pages)
         adj = adjudicate_claim(fields, policy, fraud_flags, network=network, raw_text=raw_text)
+        reasoning = reason_clauses_with_citations(
+            claim_id=claim_id,
+            decision=adj["decision"],
+            claim_type=adj.get("claim_type", "inpatient"),
+            payable_amount=adj["payable_amount"],
+            citations=adj["citations"],
+            diagnosis=fields.get("diagnosis") or "",
+            fraud_flags=fraud_flags,
+        )
 
         latency_ms = int((time.time() - t0) * 1000)
         upsert_claim(
@@ -62,6 +72,8 @@ def process_claim_job(claim_id: str, policy_number: str, files: List[str], netwo
                 "payable_amount": adj["payable_amount"],
                 "fraud_flags": fraud_flags,
                 "citations": adj["citations"],
+                "clause_reasoning_provider": reasoning["provider"],
+                "clause_reasoning": reasoning["explanation"],
                 "latency_ms": latency_ms,
             },
         )

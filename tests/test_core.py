@@ -115,3 +115,18 @@ def test_security_headers_health_and_upload_validation():
     assert rb.status_code == 400
     rb2 = client.post("/api/claims/upload", data={"claim_id": "CLM_OK", "policy_number": "P1"}, files=[("files", ("evil.exe", b"MZ", "application/octet-stream"))])
     assert rb2.status_code == 400
+
+
+def test_clause_reasoner_with_citations():
+    from app.clause_reasoner import reason_clauses_with_citations
+    res = reason_clauses_with_citations(
+        claim_id="CLM_R1",
+        decision="partial",
+        claim_type="daycare",
+        payable_amount=40000,
+        citations=["4.3", "5.1"],
+        diagnosis="Cataract",
+    )
+    assert res["citations"] and res["citations"][0]["clause"] == "4.3"
+    assert "40,000" in res["explanation"]
+    assert res["provider"] in ("deterministic_clause_fallback",) or res["provider"].startswith("ollama:")
