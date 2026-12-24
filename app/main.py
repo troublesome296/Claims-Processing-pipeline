@@ -39,8 +39,8 @@ class ChatRequest(BaseModel):
 def eval_submit_claim(req: EvalClaimRequest, bg: BackgroundTasks) -> Dict[str, str]:
     if not ENABLE_EVAL_HOOK:
         raise HTTPException(status_code=404, detail="Eval hook disabled")
-    upsert_claim(req.claim_id, policy_number=req.policy_number, status="queued", progress=f"0/{len(req.files)}")
-    bg.add_task(process_claim_job, req.claim_id, req.policy_number, req.files)
+    upsert_claim(req.claim_id, policy_number=req.policy_number, status="queued", progress=f"0/{len(req.files)}", network=1 if req.network else 0)
+    bg.add_task(process_claim_job, req.claim_id, req.policy_number, req.files, req.network)
     return {"status_url": f"/api/eval/claims/{req.claim_id}"}
 
 
@@ -55,6 +55,7 @@ def eval_get_claim(claim_id: str) -> Dict[str, Any]:
     if c["status"] == "ready":
         resp["result"] = {
             "decision": c["decision"],
+            "claim_type": c.get("claim_type") or "inpatient",
             "payable_amount": c["payable_amount"],
             "fields": c["fields"] or {},
             "fraud_flags": c["fraud_flags"] or [],

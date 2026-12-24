@@ -8,7 +8,7 @@ from app.rules_engine import adjudicate_claim
 from app.soap_client import soap_client
 
 
-def process_claim_job(claim_id: str, policy_number: str, files: List[str]) -> None:
+def process_claim_job(claim_id: str, policy_number: str, files: List[str], network: bool = True) -> None:
     t0 = time.time()
     try:
         upsert_claim(claim_id, policy_number=policy_number, status="processing", progress=f"0/{len(files)}")
@@ -27,13 +27,16 @@ def process_claim_job(claim_id: str, policy_number: str, files: List[str]) -> No
                 add_audit(claim_id, "system", "soap_get_policy_warning", {"error": str(e)})
 
         fraud_flags = detect_fraud_signals(claim_id, fields, ingested["file_hashes"], policy)
-        adj = adjudicate_claim(fields, policy, fraud_flags)
+        raw_text = "\n".join(p.get("text_preview", "") for p in pages)
+        adj = adjudicate_claim(fields, policy, fraud_flags, network=network, raw_text=raw_text)
 
         latency_ms = int((time.time() - t0) * 1000)
         upsert_claim(
             claim_id,
             status="ready",
             decision=adj["decision"],
+            claim_type=adj.get("claim_type", "inpatient"),
+            network=1 if network else 0,
             payable_amount=adj["payable_amount"],
             total_billed=fields.get("total_billed") or 0.0,
             fields_json=json.dumps({

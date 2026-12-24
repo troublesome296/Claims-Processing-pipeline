@@ -30,6 +30,8 @@ def init_db() -> None:
             citations_json TEXT,
             pages_json TEXT,
             policy_json TEXT,
+            claim_type TEXT DEFAULT 'inpatient',
+            network INTEGER DEFAULT 1,
             core_ref TEXT,
             core_status TEXT,
             error TEXT,
@@ -56,6 +58,14 @@ def init_db() -> None:
         );
         """
     )
+    for col_sql in (
+        "ALTER TABLE claims ADD COLUMN claim_type TEXT DEFAULT 'inpatient'",
+        "ALTER TABLE claims ADD COLUMN network INTEGER DEFAULT 1",
+    ):
+        try:
+            cur.execute(col_sql)
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     conn.close()
 
@@ -117,6 +127,14 @@ def add_audit(claim_id: str, actor: str, action: str, details: Dict[str, Any]) -
         "INSERT INTO audit_log (claim_id, actor, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)",
         (claim_id, actor, action, json.dumps(details), now_iso()),
     )
+    for col_sql in (
+        "ALTER TABLE claims ADD COLUMN claim_type TEXT DEFAULT 'inpatient'",
+        "ALTER TABLE claims ADD COLUMN network INTEGER DEFAULT 1",
+    ):
+        try:
+            cur.execute(col_sql)
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     conn.close()
 
@@ -143,6 +161,14 @@ def register_bill_hash(file_hash: str, claim_id: str, filename: str) -> List[str
         "INSERT OR IGNORE INTO bill_hashes (file_hash, claim_id, filename, created_at) VALUES (?, ?, ?, ?)",
         (file_hash, claim_id, filename, now_iso()),
     )
+    for col_sql in (
+        "ALTER TABLE claims ADD COLUMN claim_type TEXT DEFAULT 'inpatient'",
+        "ALTER TABLE claims ADD COLUMN network INTEGER DEFAULT 1",
+    ):
+        try:
+            cur.execute(col_sql)
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     conn.close()
     return dups

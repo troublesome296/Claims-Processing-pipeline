@@ -86,7 +86,7 @@
       document.getElementById('detail').innerHTML = `
         <div class="flex justify-between items-start border-b pb-4 mb-4">
           <div>
-            <h2 class="text-xl font-bold">${c.claim_id} <span class="text-sm font-normal text-slate-500">(${c.policy_number || 'No Policy'})</span></h2>
+            <h2 class="text-xl font-bold">${c.claim_id} <span class="text-sm font-normal text-slate-500">(${c.policy_number || 'No Policy'})</span> <span class="text-xs px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">${c.claim_type || 'inpatient'}</span> <span class="text-xs px-2 py-0.5 rounded ${c.network === 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">${c.network === 0 ? 'Non-Network' : 'Network'}</span></h2>
             <p class="text-xs text-slate-500 mt-1">Core Ref: <b>${c.core_ref || 'Not pushed'}</b> · Status: <b>${c.core_status || '-'}</b></p>
           </div>
           <button onclick="pushCore('${c.claim_id}')" class="bg-indigo-600 text-white text-sm px-4 py-2 rounded hover:bg-indigo-700">Push to SOAP Core</button>

@@ -55,3 +55,24 @@ def test_validator_catches_hallucination_and_reconciles():
     assert "ungrounded_patient_name" in warnings
     assert "total_billed_reconciled_from_lines" in warnings
     assert cleaned["total_billed"] == 5000.0
+
+
+def test_m7_daycare_and_non_network_2027_cutoff():
+    # Before 2027-01-01: no non-network co-pay, room rent deduction applies
+    fields_pre = {
+        "admission_date": "2026-12-31",
+        "discharge_date": "2026-12-31",
+        "diagnosis": "Cataract",
+        "total_billed": 20000,
+        "line_items": [{"description": "Medicines", "amount": 20000}],
+    }
+    pol_senior = {"Plan": "Starr Senior Care", "SumInsured": 500000, "Age": 68, "FirstPolicyStartDate": "2020-01-01"}
+    r_pre = adjudicate_claim(fields_pre, pol_senior, [], network=False)
+    assert r_pre["claim_type"] == "inpatient"
+    assert r_pre["payable_amount"] == 16000.0  # 20% senior co-pay only
+
+    # On/after 2027-01-01: same-day -> daycare, non-network +15% capped at 30% (20% + 15% = 35% -> 30%)
+    fields_2027 = dict(fields_pre, admission_date="2027-01-01", discharge_date="2027-01-01")
+    r_2027 = adjudicate_claim(fields_2027, pol_senior, [], network=False, raw_text="day care cataract")
+    assert r_2027["claim_type"] == "daycare"
+    assert r_2027["payable_amount"] == 14000.0  # 30% capped co-pay on 20000

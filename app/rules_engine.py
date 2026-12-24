@@ -37,13 +37,27 @@ def adjudicate_claim(
     fields: Dict[str, Any],
     policy: Optional[Dict[str, Any]],
     fraud_flags: List[str],
+    network: bool = True,
+    raw_text: str = "",
 ) -> Dict[str, Any]:
-    """Deterministic policy rules engine with exact clause citations."""
+    """Deterministic policy rules engine with exact clause citations and 2027-01-01 versioning."""
+    adm_str = fields.get("admission_date")
+    dis_str = fields.get("discharge_date")
+    is_v2027 = bool(adm_str and adm_str >= "2027-01-01")
+    text_l = (raw_text or "").lower()
+    is_daycare = is_v2027 and (
+        "day care" in text_l
+        or "day-care" in text_l
+        or (adm_str is not None and dis_str is not None and adm_str == dis_str)
+    )
+    claim_type = "daycare" if is_daycare else "inpatient"
+
     if fraud_flags:
         return {
             "decision": "query",
+            "claim_type": claim_type,
             "payable_amount": 0.0,
-            "reason": f"Flagged for officer review: {', '.join(fraud_flags)}",
+            "reason": f"[{claim_type.upper()}] Flagged for officer review: {', '.join(fraud_flags)}",
             "citations": ["7.4"],
             "line_items": fields.get("line_items") or [],
         }
@@ -101,18 +115,19 @@ def adjudicate_claim(
         except ValueError:
             stay_days = 1
 
-    # Detect room rent ratio for proportionate deduction (4.2)
+    # Detect room rent ratio for proportionate deduction (4.2) — skipped for day-care claims
     prop_ratio = 1.0
-    for it in items:
-        desc = (it.get("description") or "").lower()
-        amt = float(it.get("amount") or 0.0)
-        if "room" in desc or "icu" in desc:
-            limit = icu_limit if "icu" in desc else normal_limit
-            per_day = amt / stay_days
-            if per_day > limit and per_day > 0:
-                prop_ratio = min(prop_ratio, limit / per_day)
-                citations.add("4.1")
-                citations.add("4.2")
+    if not is_daycare:
+        for it in items:
+            desc = (it.get("description") or "").lower()
+            amt = float(it.get("amount") or 0.0)
+            if "room" in desc or "icu" in desc:
+                limit = icu_limit if "icu" in desc else normal_limit
+                per_day = amt / stay_days
+                if per_day > limit and per_day > 0:
+                    prop_ratio = min(prop_ratio, limit / per_day)
+                    citations.add("4.1")
+                    citations.add("4.2")
 
     adjudicated_lines: List[Dict[str, Any]] = []
     running_payable = 0.0
@@ -175,13 +190,19 @@ def adjudicate_claim(
             running_payable = cat_limit
             citations.add("4.3")
 
-    # Co-payment (6.1)
+    # Co-payment (6.1) + 2027-01-01 non-network 15% co-pay (capped at 30% total)
+    copay_pct = 0.0
     if "senior" in plan.lower():
-        running_payable = round(running_payable * 0.80, 2)
+        copay_pct += 0.20
         citations.add("6.1")
     elif "smart" in plan.lower() and age >= 61:
-        running_payable = round(running_payable * 0.90, 2)
+        copay_pct += 0.10
         citations.add("6.1")
+    if is_v2027 and not network:
+        copay_pct = min(copay_pct + 0.15, 0.30)
+        citations.add("6.1")
+    if copay_pct > 0:
+        running_payable = round(running_payable * (1.0 - copay_pct), 2)
 
     running_payable = min(round(running_payable, 2), sum_insured)
     if not citations:
@@ -196,8 +217,9 @@ def adjudicate_claim(
 
     return {
         "decision": decision,
+        "claim_type": claim_type,
         "payable_amount": running_payable,
-        "reason": "Adjudicated per policy terms",
+        "reason": f"[{claim_type.upper()}] Adjudicated per policy terms" + (" (Non-network 15% co-pay)" if (is_v2027 and not network) else ""),
         "citations": sorted(citations),
         "line_items": adjudicated_lines,
     }
