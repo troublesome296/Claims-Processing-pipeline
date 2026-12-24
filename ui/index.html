@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScaleStarr Health — Claims Officer Workbench</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <header class="bg-indigo-900 text-white px-6 py-4 flex items-center justify-between shadow">
+    <div>
+      <h1 class="text-xl font-bold">ScaleStarr Health Claims Copilot</h1>
+      <p class="text-xs text-indigo-200">Officer Workbench · India On-Premises</p>
+    </div>
+    <div id="metrics" class="flex gap-6 text-sm"></div>
+  </header>
+
+  <main class="max-w-7xl mx-auto p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Queue -->
+    <section class="bg-white rounded-lg shadow p-4 lg:col-span-1">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-lg">Claims Queue</h2>
+        <button onclick="loadAll()" class="text-xs bg-indigo-50 text-indigo-700 px-2 py-1 rounded hover:bg-indigo-100">Refresh</button>
+      </div>
+      <div id="queue" class="divide-y divide-slate-100 max-h-[75vh] overflow-y-auto"></div>
+    </section>
+
+    <!-- Detail -->
+    <section class="bg-white rounded-lg shadow p-6 lg:col-span-2" id="detail">
+      <p class="text-slate-400 text-sm">Select a claim from the queue to inspect extracted fields, citations, fraud signals, and override/push to SOAP Core.</p>
+    </section>
+  </main>
+
+  <script>
+    let selectedId = null;
+
+    async function loadAll() {
+      const [mRes, cRes] = await Promise.all([fetch('/api/metrics'), fetch('/api/claims')]);
+      const m = await mRes.json();
+      const claims = await cRes.json();
+
+      document.getElementById('metrics').innerHTML = `
+        <div><span class="text-indigo-200">Total:</span> <b>${m.total_claims}</b></div>
+        <div><span class="text-indigo-200">Ready:</span> <b>${m.ready}</b></div>
+        <div><span class="text-indigo-200">Avg Latency:</span> <b>${m.avg_latency_ms} ms</b></div>
+      `;
+
+      const q = document.getElementById('queue');
+      if (!claims.length) {
+        q.innerHTML = '<p class="text-sm text-slate-400 py-4">No claims queued yet.</p>';
+        return;
+      }
+      q.innerHTML = claims.map(c => `
+        <div onclick="selectClaim('${c.claim_id}')" class="py-3 px-2 cursor-pointer hover:bg-slate-50 rounded ${selectedId === c.claim_id ? 'bg-indigo-50' : ''}">
+          <div class="flex justify-between items-center">
+            <span class="font-medium text-sm">${c.claim_id}</span>
+            <span class="text-xs px-2 py-0.5 rounded-full ${badgeClass(c.decision || c.status)}">${(c.decision || c.status).toUpperCase()}</span>
+          </div>
+          <div class="text-xs text-slate-500 mt-1 flex justify-between">
+            <span>${c.policy_number || ''}</span>
+            <span>₹${c.payable_amount ?? '-'} / ₹${c.total_billed ?? '-'}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function badgeClass(s) {
+      if (s === 'approve') return 'bg-emerald-100 text-emerald-800';
+      if (s === 'partial') return 'bg-amber-100 text-amber-800';
+      if (s === 'reject') return 'bg-rose-100 text-rose-800';
+      if (s === 'query') return 'bg-purple-100 text-purple-800';
+      return 'bg-slate-100 text-slate-700';
+    }
+
+    async function selectClaim(id) {
+      selectedId = id;
+      loadAll();
+      const [cRes, aRes] = await Promise.all([fetch(`/api/claims/${id}`), fetch(`/api/audit?claim_id=${id}`)]);
+      const c = await cRes.json();
+      const audit = await aRes.json();
+      const f = c.fields || {};
+      const flags = c.fraud_flags || [];
+      const lines = c.line_items || [];
+      const pages = c.pages || [];
+
+      document.getElementById('detail').innerHTML = `
+        <div class="flex justify-between items-start border-b pb-4 mb-4">
+          <div>
+            <h2 class="text-xl font-bold">${c.claim_id} <span class="text-sm font-normal text-slate-500">(${c.policy_number || 'No Policy'})</span></h2>
+            <p class="text-xs text-slate-500 mt-1">Core Ref: <b>${c.core_ref || 'Not pushed'}</b> · Status: <b>${c.core_status || '-'}</b></p>
+          </div>
+          <button onclick="pushCore('${c.claim_id}')" class="bg-indigo-600 text-white text-sm px-4 py-2 rounded hover:bg-indigo-700">Push to SOAP Core</button>
+        </div>
+
+        ${flags.length ? `<div class="mb-4 p-3 bg-rose-50 border border-rose-200 rounded text-sm text-rose-800"><b>Fraud / Quality Signals:</b> ${flags.join(', ')}</div>` : ''}
+
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-3 mb-6 text-sm bg-slate-50 p-3 rounded">
+          <div><span class="text-slate-500 block text-xs">Patient</span><b>${f.patient_name || '-'}</b></div>
+          <div><span class="text-slate-500 block text-xs">Admission</span><b>${f.admission_date || '-'}</b></div>
+          <div><span class="text-slate-500 block text-xs">Discharge</span><b>${f.discharge_date || '-'}</b></div>
+          <div><span class="text-slate-500 block text-xs">Diagnosis</span><b>${f.diagnosis || '-'}</b></div>
+          <div><span class="text-slate-500 block text-xs">Total Billed</span><b>₹${f.total_billed ?? '-'}</b></div>
+          <div><span class="text-slate-500 block text-xs">Payable</span><b class="text-emerald-700">₹${c.payable_amount ?? '-'}</b></div>
+        </div>
+
+        <h3 class="font-semibold text-sm mb-2">Line-by-Line Adjudication (Citations: ${(c.citations || []).join(', ')})</h3>
+        <div class="overflow-x-auto mb-6">
+          <table class="w-full text-xs border">
+            <thead class="bg-slate-100 text-left">
+              <tr><th class="p-2">Item</th><th class="p-2">Billed</th><th class="p-2">Payable</th><th class="p-2">Reason</th><th class="p-2">Clause</th></tr>
+            </thead>
+            <tbody class="divide-y">
+              ${lines.map(l => `<tr><td class="p-2">${l.description}</td><td class="p-2">₹${l.billed}</td><td class="p-2 font-medium">₹${l.payable}</td><td class="p-2">${l.reason}</td><td class="p-2">${l.clause}</td></tr>`).join('') || '<tr><td colspan="5" class="p-2 text-slate-400">No line items</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="font-semibold text-sm mb-2">Officer Override</h3>
+        <form onsubmit="submitOverride(event, '${c.claim_id}')" class="grid grid-cols-1 md:grid-cols-4 gap-2 mb-6">
+          <select id="ov_dec" class="border rounded p-2 text-sm">
+            <option value="approve">APPROVE</option>
+            <option value="partial">PARTIAL</option>
+            <option value="reject">REJECT</option>
+            <option value="query">QUERY</option>
+          </select>
+          <input id="ov_amt" type="number" step="1" value="${c.payable_amount || 0}" class="border rounded p-2 text-sm" placeholder="Payable ₹" />
+          <input id="ov_rsn" type="text" required class="border rounded p-2 text-sm" placeholder="Override reason" />
+          <button type="submit" class="bg-slate-800 text-white rounded p-2 text-sm hover:bg-slate-900">Save Override</button>
+        </form>
+
+        <h3 class="font-semibold text-sm mb-2">Source Pages (${pages.length})</h3>
+        <div class="space-y-2 mb-6 max-h-40 overflow-y-auto">
+          ${pages.map(p => `<div class="text-xs border rounded p-2 bg-slate-50"><b>${p.file} (p.${p.page})</b> · <span class="uppercase text-indigo-700">${p.type}</span><p class="text-slate-500 mt-1 truncate">${p.text_preview || ''}</p></div>`).join('')}
+        </div>
+
+        <h3 class="font-semibold text-sm mb-2">Audit Trail</h3>
+        <div class="space-y-1 max-h-40 overflow-y-auto text-xs text-slate-600">
+          ${audit.map(a => `<div><span class="text-slate-400">${a.created_at}</span> · <b>${a.actor}</b> · ${a.action}</div>`).join('')}
+        </div>
+      `;
+    }
+
+    async function submitOverride(e, id) {
+      e.preventDefault();
+      await fetch(`/api/claims/${id}/override`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          decision: document.getElementById('ov_dec').value,
+          payable_amount: parseFloat(document.getElementById('ov_amt').value),
+          reason: document.getElementById('ov_rsn').value
+        })
+      });
+      selectClaim(id);
+    }
+
+    async function pushCore(id) {
+      const r = await fetch(`/api/claims/${id}/push-core`, {method: 'POST'});
+      const d = await r.json();
+      alert(`Pushed to SOAP Core: Ref=${d.ReferenceNumber}, Status=${d.Status}`);
+      selectClaim(id);
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>

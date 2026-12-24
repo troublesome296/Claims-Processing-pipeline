@@ -1,0 +1,202 @@
+import base64
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+import fitz  # PyMuPDF
+import httpx
+from app.config import LLM_PROVIDER, OLLAMA_MODEL, OLLAMA_URL, OPENAI_API_KEY, GEMINI_API_KEY, UPLOAD_DIR
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download_if_url(file_ref: str, claim_id: str) -> str:
+    if file_ref.startswith("http://") or file_ref.startswith("https://"):
+        dest_dir = Path(UPLOAD_DIR) / claim_id
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        fname = file_ref.split("/")[-1].split("?")[0] or "doc.pdf"
+        dest = dest_dir / fname
+        r = httpx.get(file_ref, timeout=30.0, follow_redirects=True)
+        r.raise_for_status()
+        dest.write_bytes(r.content)
+        return str(dest)
+    return file_ref
+
+
+def classify_page_text(text: str, filename: str) -> str:
+    t = text.lower()
+    if any(k in t for k in ("final bill", "hospital bill", "invoice", "room rent", "total billed", "bill no", "charges")):
+        return "bill"
+    if any(k in t for k in ("discharge summary", "date of admission", "date of discharge", "clinical summary", "diagnosis")):
+        return "discharge"
+    if any(k in t for k in ("rx", "prescription", "tab.", "cap.", "syrup", "advice")):
+        return "prescription"
+    if any(k in t for k in ("member id", "policy no", "aadhaar", "pan", "id card", "dob")):
+        return "id"
+    return "other"
+
+
+def _call_ollama_vision(image_bytes: bytes, prompt: str) -> Optional[str]:
+    try:
+        b64 = base64.b64encode(image_bytes).decode("utf-8")
+        r = httpx.post(
+            f"{OLLAMA_URL}/api/generate",
+            json={"model": OLLAMA_MODEL, "prompt": prompt, "images": [b64], "stream": False},
+            timeout=60.0,
+        )
+        if r.status_code == 200:
+            return r.json().get("response", "")
+    except Exception:
+        pass
+    return None
+
+
+def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]:
+    """Deterministic regex/heuristic extractor for Indian hospital bills & discharge summaries."""
+    out: Dict[str, Any] = {
+        "patient_name": None,
+        "patient_age": None,
+        "admission_date": None,
+        "discharge_date": None,
+        "diagnosis": None,
+        "total_billed": None,
+        "line_items": [],
+    }
+
+    # Patient name
+    m = re.search(r"(?:Patient\s*Name|Name\s*of\s*Patient|Name)\s*[:\-]\s*([A-Za-z][A-Za-z\s\.]{2,40})", text, re.I)
+    if m:
+        out["patient_name"] = m.group(1).strip().split("\n")[0].strip()
+
+    # Age
+    m = re.search(r"(?:Age)\s*[:\-]\s*(\d{1,3})\s*(?:yrs|years|y)?", text, re.I)
+    if m:
+        out["patient_age"] = int(m.group(1))
+
+    # Dates (YYYY-MM-DD or DD/MM/YYYY or DD-MM-YYYY)
+    def norm_date(s: str) -> str:
+        s = s.strip()
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+            return s
+        m2 = re.match(r"^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$", s)
+        if m2:
+            d, mo, y = m2.groups()
+            return f"{y}-{int(mo):02d}-{int(d):02d}"
+        return s
+
+    m = re.search(r"(?:Date\s*of\s*Admission|Admission\s*Date|DOA)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
+    if m:
+        out["admission_date"] = norm_date(m.group(1))
+
+    m = re.search(r"(?:Date\s*of\s*Discharge|Discharge\s*Date|DOD)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
+    if m:
+        out["discharge_date"] = norm_date(m.group(1))
+
+    # Diagnosis
+    m = re.search(r"(?:Diagnosis|Final\s*Diagnosis|Provisional\s*Diagnosis)\s*[:\-]\s*([A-Za-z0-9\s,\-\(\)]{3,80})", text, re.I)
+    if m:
+        out["diagnosis"] = m.group(1).strip().split("\n")[0].strip()
+
+    # Total billed
+    m = re.search(r"(?:Total\s*Billed|Grand\s*Total|Total\s*Amount|Net\s*Payable)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)", text, re.I)
+    if m:
+        out["total_billed"] = float(m.group(1).replace(",", ""))
+
+    # Line items: lines with description + amount
+    for line in text.splitlines():
+        lm = re.match(r"^\s*([A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s*$", line)
+        if lm:
+            desc = lm.group(1).strip()
+            amt = float(lm.group(2).replace(",", ""))
+            if any(skip in desc.lower() for skip in ("total", "grand total", "subtotal", "net payable", "bill no", "page")):
+                continue
+            if amt > 0:
+                out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
+
+    return out
+
+
+def ingest_claim_files(claim_id: str, file_refs: List[str]) -> Dict[str, Any]:
+    """Ingests PDFs/images, classifies pages, computes hashes, and extracts structured fields."""
+    pages: List[Dict[str, Any]] = []
+    file_hashes: List[Tuple[str, str]] = []
+    merged: Dict[str, Any] = {
+        "patient_name": None,
+        "patient_age": None,
+        "admission_date": None,
+        "discharge_date": None,
+        "diagnosis": None,
+        "total_billed": None,
+        "line_items": [],
+        "names_seen": [],
+        "ages_seen": [],
+    }
+
+    for ref in file_refs:
+        local_path = download_if_url(ref, claim_id)
+        fname = os.path.basename(local_path)
+        if not os.path.exists(local_path):
+            continue
+        fhash = sha256_file(local_path)
+        file_hashes.append((fhash, fname))
+
+        ext = os.path.splitext(local_path)[1].lower()
+        if ext == ".pdf":
+            doc = fitz.open(local_path)
+            for idx, page in enumerate(doc):
+                txt = page.get_text() or ""
+                if not txt.strip() and LLM_PROVIDER == "ollama":
+                    pix = page.get_pixmap(dpi=150)
+                    vlm_out = _call_ollama_vision(
+                        pix.tobytes("png"),
+                        "Extract all text verbatim from this medical/insurance document.",
+                    )
+                    if vlm_out:
+                        txt = vlm_out
+                ptype = classify_page_text(txt, fname)
+                ext_data = _extract_structured_from_text(txt, f"{fname}#p{idx+1}")
+                pages.append({"file": fname, "page": idx + 1, "type": ptype, "text_preview": txt[:400]})
+                _merge_extracted(merged, ext_data)
+        else:
+            txt = ""
+            if LLM_PROVIDER == "ollama":
+                with open(local_path, "rb") as f:
+                    vlm_out = _call_ollama_vision(
+                        f.read(),
+                        "Extract all text verbatim from this medical/insurance document.",
+                    )
+                    if vlm_out:
+                        txt = vlm_out
+            ptype = classify_page_text(txt, fname)
+            ext_data = _extract_structured_from_text(txt, fname)
+            pages.append({"file": fname, "page": 1, "type": ptype, "text_preview": txt[:400]})
+            _merge_extracted(merged, ext_data)
+
+    if merged["total_billed"] is None and merged["line_items"]:
+        merged["total_billed"] = sum(i["amount"] for i in merged["line_items"])
+
+    return {"pages": pages, "fields": merged, "file_hashes": file_hashes}
+
+
+def _merge_extracted(merged: Dict[str, Any], ext: Dict[str, Any]) -> None:
+    if ext.get("patient_name"):
+        merged["names_seen"].append(ext["patient_name"])
+        if not merged["patient_name"]:
+            merged["patient_name"] = ext["patient_name"]
+    if ext.get("patient_age") is not None:
+        merged["ages_seen"].append(ext["patient_age"])
+        if merged["patient_age"] is None:
+            merged["patient_age"] = ext["patient_age"]
+    for k in ("admission_date", "discharge_date", "diagnosis", "total_billed"):
+        if ext.get(k) and not merged.get(k):
+            merged[k] = ext[k]
+    if ext.get("line_items"):
+        merged["line_items"].extend(ext["line_items"])

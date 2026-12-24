@@ -1,0 +1,26 @@
+version: "3.9"
+services:
+  copilot:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - ENABLE_EVAL_HOOK=true
+      - LLM_PROVIDER=${LLM_PROVIDER:-heuristic}
+      - OLLAMA_URL=http://ollama:11434
+      - SOAP_URL=https://d1zpa9eaxy19y4.cloudfront.net/core
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  ollama_data:
