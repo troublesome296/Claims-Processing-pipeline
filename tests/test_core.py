@@ -102,3 +102,16 @@ def test_hindi_devanagari_extraction():
     assert ext["discharge_date"] == "2027-01-10"
     assert "cataract" in (ext["diagnosis"] or "").lower()
     assert ext["total_billed"] == 35000.0
+
+
+def test_security_headers_health_and_upload_validation():
+    client = TestClient(app)
+    rh = client.get("/health")
+    assert rh.status_code == 200
+    assert rh.json()["rules_version"] == "2027-01-01"
+    assert rh.headers["X-Content-Type-Options"] == "nosniff"
+    assert rh.headers["X-Frame-Options"] == "DENY"
+    rb = client.post("/api/claims/upload", data={"claim_id": "../evil", "policy_number": "P1"}, files=[("files", ("a.pdf", b"%PDF", "application/pdf"))])
+    assert rb.status_code == 400
+    rb2 = client.post("/api/claims/upload", data={"claim_id": "CLM_OK", "policy_number": "P1"}, files=[("files", ("evil.exe", b"MZ", "application/octet-stream"))])
+    assert rb2.status_code == 400

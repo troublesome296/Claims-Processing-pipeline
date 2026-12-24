@@ -1,6 +1,7 @@
 import time
 import uuid
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 from typing import Any, Dict, Optional
 import httpx
 from app.config import SOAP_URL, SOAP_USER, SOAP_PASS
@@ -89,9 +90,10 @@ class StarrSoapClient:
         raise last_err or RuntimeError("SOAP call failed after retries")
 
     def get_policy(self, policy_number: str) -> Dict[str, Any]:
+        safe_pol = xml_escape(str(policy_number))
         root = self._call_with_retry(
             "GetPolicy",
-            lambda t: f"<v1:GetPolicy><v1:SessionToken>{t}</v1:SessionToken><v1:PolicyNumber>{policy_number}</v1:PolicyNumber></v1:GetPolicy>",
+            lambda t: f"<v1:GetPolicy><v1:SessionToken>{xml_escape(t)}</v1:SessionToken><v1:PolicyNumber>{safe_pol}</v1:PolicyNumber></v1:GetPolicy>",
         )
         fields = ["PolicyNumber", "Plan", "MemberName", "Age", "Gender", "DateOfBirth", "SumInsured", "FirstPolicyStartDate"]
         out: Dict[str, Any] = {}
@@ -118,12 +120,12 @@ class StarrSoapClient:
             "SubmitClaimDecision",
             lambda t: (
                 f"<v1:SubmitClaimDecision>"
-                f"<v1:SessionToken>{t}</v1:SessionToken>"
-                f"<v1:ClaimId>{claim_id}</v1:ClaimId>"
-                f"<v1:Decision>{dec_upper}</v1:Decision>"
+                f"<v1:SessionToken>{xml_escape(t)}</v1:SessionToken>"
+                f"<v1:ClaimId>{xml_escape(str(claim_id))}</v1:ClaimId>"
+                f"<v1:Decision>{xml_escape(dec_upper)}</v1:Decision>"
                 f"<v1:PayableAmount>{int(round(payable_amount))}</v1:PayableAmount>"
-                f"<v1:Remarks>{remarks[:200]}</v1:Remarks>"
-                f"<v1:RequestId>{req_id}</v1:RequestId>"
+                f"<v1:Remarks>{xml_escape(str(remarks)[:200])}</v1:Remarks>"
+                f"<v1:RequestId>{xml_escape(str(req_id))}</v1:RequestId>"
                 f"</v1:SubmitClaimDecision>"
             ),
         )

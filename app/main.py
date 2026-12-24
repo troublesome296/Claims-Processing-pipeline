@@ -1,15 +1,38 @@
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional
-from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app.config import ENABLE_EVAL_HOOK
-from app.db import add_audit, get_claim, init_db, list_audit, list_claims, upsert_claim
+from app.db import add_audit, get_claim, get_conn, init_db, list_audit, list_claims, upsert_claim
 from app.soap_client import soap_client
 from app.worker import process_claim_job
 
-app = FastAPI(title="ScaleStarr Health Claims Copilot", version="1.0.0")
+app = FastAPI(title="ScaleStarr Health Claims Copilot", version="1.1.0")
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+ALLOWED_EXTS = {".pdf", ".jpg", ".jpeg", ".png", ".webp"}
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/health")
+def health_check() -> Dict[str, Any]:
+    conn = get_conn()
+    conn.execute("SELECT 1")
+    conn.close()
+    return {"status": "ok", "version": "1.1.0", "rules_version": "2027-01-01", "data_residency": "IN"}
 
 
 @app.on_event("startup")
@@ -140,14 +163,23 @@ async def api_upload_claim(
     policy_number: str = Form(...),
     files: List[UploadFile] = File(...),
 ) -> Dict[str, str]:
+    if not SAFE_ID_RE.match(claim_id):
+        raise HTTPException(status_code=400, detail="Invalid claim_id format")
     from pathlib import Path
     from app.config import UPLOAD_DIR
     dest_dir = Path(UPLOAD_DIR) / claim_id
     dest_dir.mkdir(parents=True, exist_ok=True)
     saved_paths: List[str] = []
     for f in files:
-        dest = dest_dir / (f.filename or "upload.pdf")
-        dest.write_bytes(await f.read())
+        safe_name = os.path.basename(f.filename or "upload.pdf")
+        ext = os.path.splitext(safe_name)[1].lower()
+        if ext not in ALLOWED_EXTS:
+            raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}")
+        content = await f.read()
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"File too large: {safe_name}")
+        dest = dest_dir / safe_name
+        dest.write_bytes(content)
         saved_paths.append(str(dest))
     upsert_claim(claim_id, policy_number=policy_number, status="queued", progress=f"0/{len(saved_paths)}")
     bg.add_task(process_claim_job, claim_id, policy_number, saved_paths)
