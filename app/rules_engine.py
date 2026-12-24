@@ -139,27 +139,27 @@ def adjudicate_claim(
             continue
 
         if ("room" in dl or "icu" in dl) and prop_ratio < 1.0:
-            pay = round(amt * prop_ratio, 2)
+            exact_pay = amt * prop_ratio
             adjudicated_lines.append({
                 "description": desc,
                 "billed": amt,
-                "payable": pay,
+                "payable": round(exact_pay, 2),
                 "reason": "Capped at room rent limit (Clause 4.1)",
                 "clause": "4.1",
             })
-            running_payable += pay
+            running_payable += exact_pay
             continue
 
         if any(pk in dl for pk in PROPORTIONATE_KEYWORDS) and prop_ratio < 1.0:
-            pay = round(amt * prop_ratio, 2)
+            exact_pay = amt * prop_ratio
             adjudicated_lines.append({
                 "description": desc,
                 "billed": amt,
-                "payable": pay,
+                "payable": round(exact_pay, 2),
                 "reason": f"Proportionate deduction ({prop_ratio:.2%}) applied (Clause 4.2)",
                 "clause": "4.2",
             })
-            running_payable += pay
+            running_payable += exact_pay
             continue
 
         adjudicated_lines.append({
@@ -195,9 +195,9 @@ def adjudicate_claim(
         copay_pct = min(copay_pct + 0.15, 0.30)
         citations.add("6.1")
     if copay_pct > 0:
-        running_payable = round(running_payable * (1.0 - copay_pct), 2)
+        running_payable = running_payable * (1.0 - copay_pct)
 
-    running_payable = min(round(running_payable, 2), sum_insured)
+    running_payable = float(round(min(running_payable, sum_insured)))
     if not citations:
         citations.add("2.1")
 
