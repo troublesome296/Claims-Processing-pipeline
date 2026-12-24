@@ -76,8 +76,33 @@ def _call_ollama_vision(image_bytes: bytes, prompt: str) -> Optional[str]:
     return None
 
 
+def _normalize_hindi_text(text: str) -> str:
+    """Translates common Hindi (Devanagari) hospital claim labels to English for deterministic extraction."""
+    replacements = {
+        "रोगी का नाम": "Patient Name:",
+        "रोगी": "Patient Name:",
+        "भर्ती तिथि": "Admission Date:",
+        "भर्ती": "Admission Date:",
+        "छुट्टी तिथि": "Discharge Date:",
+        "छुट्टी": "Discharge Date:",
+        "निदान": "Diagnosis:",
+        "कुल राशि": "Total Billed:",
+        "कुल": "Total:",
+        "कमरे का किराया": "Room rent",
+        "दवाई": "Pharmacy",
+        "मोतियाबिंद": "Cataract",
+        "डे केयर": "day care",
+    }
+    out = text
+    for hi, en in replacements.items():
+        if hi in out:
+            out = out.replace(hi, en)
+    return out
+
+
 def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]:
-    """Deterministic regex/heuristic extractor for Indian hospital bills & discharge summaries."""
+    """Deterministic regex/heuristic extractor for Indian (English & Hindi) hospital bills & discharge summaries."""
+    text = _normalize_hindi_text(text)
     out: Dict[str, Any] = {
         "patient_name": None,
         "patient_age": None,
@@ -116,7 +141,7 @@ def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]
         low = re.sub(r"\s+", "", ln.lower())
         if low.startswith("amount") and idx_l + 1 < len(lines) and "particulars" in lines[idx_l + 1].lower():
             amt_before_part = True
-        if not out["admission_date"] and ("dateofadmission" in low or low.startswith("admitted")):
+        if not out["admission_date"] and ("dateofadmission" in low or "admissiondate" in low or low.startswith("admitted")):
             dm = re.search(r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", ln)
             if dm:
                 out["admission_date"] = norm_date(dm.group(1))
@@ -124,7 +149,7 @@ def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]
                 out["admission_date"] = norm_date(lines[idx_l + 1])
             elif idx_l > 0 and re.match(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})$", lines[idx_l - 1]):
                 out["admission_date"] = norm_date(lines[idx_l - 1])
-        if not out["discharge_date"] and ("dateofdischarge" in low or low.startswith("discharged")):
+        if not out["discharge_date"] and ("dateofdischarge" in low or "dischargedate" in low or low.startswith("discharged")):
             dm = re.search(r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", ln)
             if dm:
                 out["discharge_date"] = norm_date(dm.group(1))

@@ -68,6 +68,7 @@ Exact/near-exact (< ₹1) payable matches on **11 claims** (`CLM001`, `CLM002`, 
    Rules are **versioned by `admission_date`** (`>= 2027-01-01`). Claims already in the queue from 2026 automatically stay on pre-2027 rules. Database migration uses safe `ALTER TABLE` defaults (`claim_type='inpatient'`, `network=1`). Officers can also override `network` status per claim via the workbench (`POST /api/claims/{id}/network`).
 
 ## Bonus Features Working Live
-- **Docker Compose on-prem install** (`Dockerfile`, `docker-compose.yml` with local Ollama)
-- **Grounded Officer Chat** per claim (`POST /api/claims/{id}/chat`, integrated into the Workbench UI)
+- **Handwritten Hindi (Devanagari) support**: `_normalize_hindi_text()` in `app/ingestion.py` maps Hindi medical/claim labels (`रोगी का नाम`, `भर्ती तिथि`, `छुट्टी तिथि`, `निदान`, `मोतियाबिंद`, `डे केयर`, `कुल राशि`) into structured extraction + optional Ollama `qwen2.5vl:7b` VLM for handwritten pages. Covered by unit test `test_hindi_devanagari_extraction`.
+- **Docker Compose on-prem install** (`Dockerfile`, `docker-compose.yml` with local Ollama service for India data residency).
+- **Grounded Officer Chat** per claim (`POST /api/claims/{id}/chat`, integrated into the Workbench UI).
 - **Preemptive Fallback + AI Validator** (`app/validator.py`) ensuring 100% uptime and ₹0/claim cost even with zero external API keys.

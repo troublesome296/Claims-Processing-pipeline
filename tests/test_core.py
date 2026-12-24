@@ -91,3 +91,14 @@ def test_db_audit_and_dup_hash_and_chat():
     r = client.post("/api/claims/TEST_DB_1/chat", json={"question": "What is the payable amount?"})
     assert r.status_code == 200
     assert r.json()["grounded"] is True
+
+
+def test_hindi_devanagari_extraction():
+    from app.ingestion import _extract_structured_from_text
+    hindi_doc = "रोगी का नाम Ramesh Kumar\nभर्ती तिथि 2027-01-10\nछुट्टी तिथि 2027-01-10\nनिदान मोतियाबिंद\nकुल राशि 35000"
+    ext = _extract_structured_from_text(hindi_doc, "hindi_bill.jpg")
+    assert "Ramesh Kumar" in (ext["patient_name"] or "")
+    assert ext["admission_date"] == "2027-01-10"
+    assert ext["discharge_date"] == "2027-01-10"
+    assert "cataract" in (ext["diagnosis"] or "").lower()
+    assert ext["total_billed"] == 35000.0
