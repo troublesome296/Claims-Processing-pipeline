@@ -76,3 +76,16 @@ def test_m7_daycare_and_non_network_2027_cutoff():
     r_2027 = adjudicate_claim(fields_2027, pol_senior, [], network=False, raw_text="day care cataract")
     assert r_2027["claim_type"] == "daycare"
     assert r_2027["payable_amount"] == 14000.0  # 30% capped co-pay on 20000
+
+
+def test_db_audit_and_dup_hash_and_chat():
+    from app.db import init_db, upsert_claim, add_audit, register_bill_hash
+    init_db()
+    upsert_claim("TEST_DB_1", policy_number="P1", status="ready", decision="approve", payable_amount=1000, total_billed=1000)
+    add_audit("TEST_DB_1", "tester", "unit_check", {"ok": True})
+    assert register_bill_hash("hash_abc_123", "TEST_DB_1", "bill.pdf") == []
+    assert "TEST_DB_1" in register_bill_hash("hash_abc_123", "TEST_DB_2", "bill.pdf")
+    client = TestClient(app)
+    r = client.post("/api/claims/TEST_DB_1/chat", json={"question": "What is the payable amount?"})
+    assert r.status_code == 200
+    assert r.json()["grounded"] is True

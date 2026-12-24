@@ -49,14 +49,14 @@ def download_if_url(file_ref: str, claim_id: str) -> str:
 
 
 def classify_page_text(text: str, filename: str) -> str:
-    t = text.lower()
-    if any(k in t for k in ("final bill", "hospital bill", "invoice", "room rent", "total billed", "bill no", "charges")):
-        return "bill"
-    if any(k in t for k in ("discharge summary", "date of admission", "date of discharge", "clinical summary", "diagnosis")):
+    t = re.sub(r"\s+", "", text.lower())
+    if "dischargesummary" in t or "dateofadmission" in t or "dateofdischarge" in t:
         return "discharge"
-    if any(k in t for k in ("rx", "prescription", "tab.", "cap.", "syrup", "advice")):
+    if any(k in t for k in ("finalbill", "hospitalbill", "invoice", "roomrent", "totalbilled", "billno", "particulars")):
+        return "bill"
+    if any(k in t for k in ("rx", "prescription", "tab.", "cap.", "syrup", "mbbs")):
         return "prescription"
-    if any(k in t for k in ("member id", "policy no", "aadhaar", "pan", "id card", "dob")):
+    if any(k in t for k in ("memberid", "policyno", "aadhaar", "pan", "suminsured", "dob:")):
         return "id"
     return "other"
 
@@ -109,46 +109,87 @@ def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]
             return f"{y}-{int(mo):02d}-{int(d):02d}"
         return s
 
-    m = re.search(r"(?:Date\s*of\s*Admission|Admission\s*Date|Admitted|DOA)\s*[:\-]?\s*\n?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
-    if m:
-        out["admission_date"] = norm_date(m.group(1))
+    # Admission / Discharge dates (also handle reversed OCR column where date precedes label)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    amt_before_part = False
+    for idx_l, ln in enumerate(lines):
+        low = re.sub(r"\s+", "", ln.lower())
+        if low.startswith("amount") and idx_l + 1 < len(lines) and "particulars" in lines[idx_l + 1].lower():
+            amt_before_part = True
+        if not out["admission_date"] and ("dateofadmission" in low or low.startswith("admitted")):
+            dm = re.search(r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", ln)
+            if dm:
+                out["admission_date"] = norm_date(dm.group(1))
+            elif idx_l + 1 < len(lines) and re.match(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})$", lines[idx_l + 1]):
+                out["admission_date"] = norm_date(lines[idx_l + 1])
+            elif idx_l > 0 and re.match(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})$", lines[idx_l - 1]):
+                out["admission_date"] = norm_date(lines[idx_l - 1])
+        if not out["discharge_date"] and ("dateofdischarge" in low or low.startswith("discharged")):
+            dm = re.search(r"(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", ln)
+            if dm:
+                out["discharge_date"] = norm_date(dm.group(1))
+            elif idx_l + 1 < len(lines) and re.match(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})$", lines[idx_l + 1]):
+                out["discharge_date"] = norm_date(lines[idx_l + 1])
+            elif idx_l > 0 and re.match(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})$", lines[idx_l - 1]):
+                out["discharge_date"] = norm_date(lines[idx_l - 1])
 
-    m = re.search(r"(?:Date\s*of\s*Discharge|Discharge\s*Date|Discharged|DOD)\s*[:\-]?\s*\n?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
-    if m:
-        out["discharge_date"] = norm_date(m.group(1))
+    # Diagnosis (strip ICD codes like (A90) or (J18.9); handle reversed OCR column)
+    for idx_l, ln in enumerate(lines):
+        if re.match(r"^(?:Final\s*|Provisional\s*)?Diagnosis\s*[:\-]?\s*(.*)$", ln, re.I):
+            dm = re.match(r"^(?:Final\s*|Provisional\s*)?Diagnosis\s*[:\-]?\s*(.*)$", ln, re.I)
+            cand = dm.group(1).strip() if dm else ""
+            if not cand:
+                if idx_l + 1 < len(lines) and not lines[idx_l + 1].lower().startswith("procedure"):
+                    cand = lines[idx_l + 1].strip()
+                elif idx_l > 0:
+                    cand = lines[idx_l - 1].strip()
+            if cand and "medical management" not in cand.lower():
+                cand = re.sub(r"\s*\([A-Za-z0-9\.\s]+\)\s*$", "", cand).replace(".", " ").strip()
+                cand = re.sub(r"\s+", " ", cand)
+                out["diagnosis"] = cand
+                break
 
-    # Diagnosis
-    m = re.search(r"(?:Diagnosis|Final\s*Diagnosis|Provisional\s*Diagnosis)\s*[:\-]\s*([A-Za-z0-9\s,\-\(\)]{3,80})", text, re.I)
-    if m:
-        out["diagnosis"] = m.group(1).strip().split("\n")[0].strip()
-
-    # Total billed
-    m = re.search(r"(?:Total\s*Billed|Grand\s*Total|Total\s*Amount|Net\s*Payable)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)", text, re.I)
+    # Total billed (exclude subtotal/amount lines)
+    m = re.search(r"(?:Total\s*Billed|Grand\s*Total|Total\s*Amount|Net\s*Payable|\bTotal\b)\s*[:\-]?\s*\n?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{4,})", text, re.I)
     if m:
         out["total_billed"] = float(m.group(1).replace(",", ""))
 
-    # Line items: same-line OR two-line (OCR puts description on line i, amount on line i+1)
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    skip_words = ("total", "grand total", "subtotal", "net payable", "bill no", "page", "amount", "particulars", "sum insured")
+    # Line items: handle same-line, (desc then amt), AND reversed-OCR (amt then desc)
+    skip_words = ("total", "grandtotal", "subtotal", "netpayable", "billno", "page", "amount", "particulars", "suminsured", "gstin", "admitted", "discharged")
+    amt_re = r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$"
+    desc_re = r"^[A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}$"
     i = 0
-    while i < len(lines):
-        line = lines[i]
-        lm = re.match(r"^([A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", line)
-        if lm:
-            desc, amt = lm.group(1).strip(), float(lm.group(2).replace(",", ""))
-            if not any(s in desc.lower() for s in skip_words) and amt > 0:
-                out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
-            i += 1
-            continue
-        if i + 1 < len(lines):
-            am = re.match(r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", lines[i + 1])
-            if am and re.match(r"^[A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}$", line):
-                desc, amt = line, float(am.group(1).replace(",", ""))
-                if not any(s in desc.lower() for s in skip_words) and amt > 0:
+    # Only parse line items on bill-like pages
+    if "particulars" in re.sub(r"\s+", "", text.lower()) or "finalbill" in re.sub(r"\s+", "", text.lower()):
+        while i < len(lines):
+            line = lines[i]
+            lm = re.match(r"^([A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", line)
+            if lm:
+                desc, amt = lm.group(1).strip(), float(lm.group(2).replace(",", ""))
+                dn = re.sub(r"\s+", "", desc.lower())
+                if not any(s in dn for s in skip_words) and amt > 0:
                     out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
-                i += 2
+                i += 1
                 continue
-        i += 1
+            if amt_before_part and i + 1 < len(lines):
+                am = re.match(amt_re, line)
+                if am and re.match(desc_re, lines[i + 1]):
+                    desc, amt = lines[i + 1], float(am.group(1).replace(",", ""))
+                    dn = re.sub(r"\s+", "", desc.lower())
+                    if not any(s in dn for s in skip_words) and amt > 0:
+                        out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
+                    i += 2
+                    continue
+            elif i + 1 < len(lines):
+                am = re.match(amt_re, lines[i + 1])
+                if am and re.match(desc_re, line):
+                    desc, amt = line, float(am.group(1).replace(",", ""))
+                    dn = re.sub(r"\s+", "", desc.lower())
+                    if not any(s in dn for s in skip_words) and amt > 0:
+                        out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
+                    i += 2
+                    continue
+            i += 1
 
     return out
 

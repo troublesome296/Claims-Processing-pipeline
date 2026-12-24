@@ -35,6 +35,11 @@ class ChatRequest(BaseModel):
     question: str
 
 
+class NetworkRequest(BaseModel):
+    network: bool
+    officer: str = "officer_1"
+
+
 @app.post("/api/eval/claims")
 def eval_submit_claim(req: EvalClaimRequest, bg: BackgroundTasks) -> Dict[str, str]:
     if not ENABLE_EVAL_HOOK:
@@ -147,6 +152,33 @@ async def api_upload_claim(
     upsert_claim(claim_id, policy_number=policy_number, status="queued", progress=f"0/{len(saved_paths)}")
     bg.add_task(process_claim_job, claim_id, policy_number, saved_paths)
     return {"status_url": f"/api/eval/claims/{claim_id}", "claim_id": claim_id}
+
+
+@app.post("/api/claims/{claim_id}/network")
+def api_set_network(claim_id: str, req: NetworkRequest) -> Dict[str, Any]:
+    """Lets an officer set network/non-network status and immediately re-adjudicate."""
+    from app.rules_engine import adjudicate_claim
+    c = get_claim(claim_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    fields = dict(c.get("fields") or {})
+    fields["line_items"] = [
+        {"description": l.get("description"), "amount": l.get("billed", l.get("amount", 0))}
+        for l in (c.get("line_items") or [])
+    ]
+    raw_text = "\n".join(p.get("text_preview", "") for p in (c.get("pages") or []))
+    adj = adjudicate_claim(fields, c.get("policy"), c.get("fraud_flags") or [], network=req.network, raw_text=raw_text)
+    upsert_claim(
+        claim_id,
+        network=1 if req.network else 0,
+        decision=adj["decision"],
+        claim_type=adj.get("claim_type", "inpatient"),
+        payable_amount=adj["payable_amount"],
+        line_items_json=json.dumps(adj["line_items"]),
+        citations_json=json.dumps(adj["citations"]),
+    )
+    add_audit(claim_id, req.officer, "network_updated", {"network": req.network, "payable_amount": adj["payable_amount"]})
+    return {"status": "ok", "claim_id": claim_id, "network": req.network, "decision": adj["decision"], "payable_amount": adj["payable_amount"]}
 
 
 @app.post("/api/claims/{claim_id}/chat")

@@ -89,7 +89,10 @@
             <h2 class="text-xl font-bold">${c.claim_id} <span class="text-sm font-normal text-slate-500">(${c.policy_number || 'No Policy'})</span> <span class="text-xs px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 uppercase">${c.claim_type || 'inpatient'}</span> <span class="text-xs px-2 py-0.5 rounded ${c.network === 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">${c.network === 0 ? 'Non-Network' : 'Network'}</span></h2>
             <p class="text-xs text-slate-500 mt-1">Core Ref: <b>${c.core_ref || 'Not pushed'}</b> · Status: <b>${c.core_status || '-'}</b></p>
           </div>
-          <button onclick="pushCore('${c.claim_id}')" class="bg-indigo-600 text-white text-sm px-4 py-2 rounded hover:bg-indigo-700">Push to SOAP Core</button>
+        <div class="flex gap-2 items-center">
+            <button onclick="toggleNetwork('${c.claim_id}', ${c.network === 0 ? 'true' : 'false'})" class="text-xs border px-3 py-2 rounded hover:bg-slate-50">Set ${c.network === 0 ? 'Network' : 'Non-Network'}</button>
+            <button onclick="pushCore('${c.claim_id}')" class="bg-indigo-600 text-white text-sm px-4 py-2 rounded hover:bg-indigo-700">Push to SOAP Core</button>
+          </div>
         </div>
 
         ${flags.length ? `<div class="mb-4 p-3 bg-rose-50 border border-rose-200 rounded text-sm text-rose-800"><b>Fraud / Quality Signals:</b> ${flags.join(', ')}</div>` : ''}
@@ -133,6 +136,13 @@
           ${pages.map(p => `<div class="text-xs border rounded p-2 bg-slate-50"><b>${p.file} (p.${p.page})</b> · <span class="uppercase text-indigo-700">${p.type}</span><p class="text-slate-500 mt-1 truncate">${p.text_preview || ''}</p></div>`).join('')}
         </div>
 
+        <h3 class="font-semibold text-sm mb-2">Grounded Claim Chat (Bonus)</h3>
+        <form onsubmit="askChat(event, '${c.claim_id}')" class="flex gap-2 mb-2">
+          <input id="chat_q" type="text" required class="border rounded p-2 text-sm flex-1" placeholder="Ask about payable amount, fraud flags, or line items..." />
+          <button type="submit" class="bg-indigo-600 text-white rounded px-4 py-2 text-sm hover:bg-indigo-700">Ask</button>
+        </form>
+        <div id="chat_a" class="text-xs text-slate-700 bg-indigo-50 rounded p-2 mb-6 hidden"></div>
+
         <h3 class="font-semibold text-sm mb-2">Audit Trail</h3>
         <div class="space-y-1 max-h-40 overflow-y-auto text-xs text-slate-600">
           ${audit.map(a => `<div><span class="text-slate-400">${a.created_at}</span> · <b>${a.actor}</b> · ${a.action}</div>`).join('')}
@@ -152,6 +162,29 @@
         })
       });
       selectClaim(id);
+    }
+
+    async function toggleNetwork(id, isNetwork) {
+      await fetch(`/api/claims/${id}/network`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({network: isNetwork})
+      });
+      selectClaim(id);
+    }
+
+    async function askChat(e, id) {
+      e.preventDefault();
+      const q = document.getElementById('chat_q').value;
+      const r = await fetch(`/api/claims/${id}/chat`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({question: q})
+      });
+      const d = await r.json();
+      const box = document.getElementById('chat_a');
+      box.textContent = d.answer;
+      box.classList.remove('hidden');
     }
 
     async function pushCore(id) {

@@ -6,7 +6,7 @@ from app.config import DB_PATH
 
 
 def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=15.0)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -127,14 +127,6 @@ def add_audit(claim_id: str, actor: str, action: str, details: Dict[str, Any]) -
         "INSERT INTO audit_log (claim_id, actor, action, details_json, created_at) VALUES (?, ?, ?, ?, ?)",
         (claim_id, actor, action, json.dumps(details), now_iso()),
     )
-    for col_sql in (
-        "ALTER TABLE claims ADD COLUMN claim_type TEXT DEFAULT 'inpatient'",
-        "ALTER TABLE claims ADD COLUMN network INTEGER DEFAULT 1",
-    ):
-        try:
-            cur.execute(col_sql)
-        except sqlite3.OperationalError:
-            pass
     conn.commit()
     conn.close()
 
@@ -161,14 +153,6 @@ def register_bill_hash(file_hash: str, claim_id: str, filename: str) -> List[str
         "INSERT OR IGNORE INTO bill_hashes (file_hash, claim_id, filename, created_at) VALUES (?, ?, ?, ?)",
         (file_hash, claim_id, filename, now_iso()),
     )
-    for col_sql in (
-        "ALTER TABLE claims ADD COLUMN claim_type TEXT DEFAULT 'inpatient'",
-        "ALTER TABLE claims ADD COLUMN network INTEGER DEFAULT 1",
-    ):
-        try:
-            cur.execute(col_sql)
-        except sqlite3.OperationalError:
-            pass
     conn.commit()
     conn.close()
     return dups

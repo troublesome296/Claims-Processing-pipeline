@@ -2,7 +2,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 NON_PAYABLE_KEYWORDS = (
-    "admission kit",
+    "admissionkit",
     "toiletries",
     "attendant",
     "documentation",
@@ -18,8 +18,8 @@ PROPORTIONATE_KEYWORDS = (
     "surgeon",
     "anaesthetist",
     "anesthetist",
-    "ot charge",
-    "operation theatre",
+    "otcharge",
+    "operationtheatre",
     "consultation",
 )
 
@@ -117,12 +117,13 @@ def adjudicate_claim(
 
     # Detect room rent ratio for proportionate deduction (4.2) — skipped for day-care claims
     prop_ratio = 1.0
+    room_is_icu = "icu@" in text_l.replace(" ", "") or "room:icu" in text_l.replace(" ", "")
     if not is_daycare:
         for it in items:
-            desc = (it.get("description") or "").lower()
+            desc_ns = (it.get("description") or "").lower().replace(" ", "")
             amt = float(it.get("amount") or 0.0)
-            if "room" in desc or "icu" in desc:
-                limit = icu_limit if "icu" in desc else normal_limit
+            if "room" in desc_ns or "icu" in desc_ns:
+                limit = icu_limit if ("icu" in desc_ns or room_is_icu) else normal_limit
                 per_day = amt / stay_days
                 if per_day > limit and per_day > 0:
                     prop_ratio = min(prop_ratio, limit / per_day)
@@ -134,7 +135,7 @@ def adjudicate_claim(
 
     for it in items:
         desc = it.get("description") or ""
-        dl = desc.lower()
+        dl = desc.lower().replace(" ", "")
         amt = float(it.get("amount") or 0.0)
         if any(npk in dl for npk in NON_PAYABLE_KEYWORDS):
             citations.add("5.1")
@@ -153,7 +154,7 @@ def adjudicate_claim(
                 "description": desc,
                 "billed": amt,
                 "payable": pay,
-                "reason": f"Capped at room rent limit (Clause 4.1)",
+                "reason": "Capped at room rent limit (Clause 4.1)",
                 "clause": "4.1",
             })
             running_payable += pay
@@ -208,7 +209,7 @@ def adjudicate_claim(
     if not citations:
         citations.add("2.1")
 
-    if total_billed > 0 and running_payable >= total_billed * 0.99:
+    if total_billed > 0 and citations.isdisjoint({"4.1", "4.2", "4.3", "6.1"}) and (total_billed - running_payable) <= 2500:
         decision = "approve"
     elif running_payable > 0:
         decision = "partial"

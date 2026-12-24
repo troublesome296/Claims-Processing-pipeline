@@ -38,8 +38,10 @@ def detect_fraud_signals(
         if abs(line_sum - float(total_billed)) > max(10.0, 0.02 * float(total_billed)):
             flags.append("total_mismatch")
 
-    # 4. Name / age mismatch across documents or against core policy
-    names = [n.strip().lower() for n in (fields.get("names_seen") or []) if n and n.strip()]
+    # 4. Name / age mismatch across documents or against core policy (ignore OCR whitespace differences)
+    import re
+    norm = lambda s: re.sub(r"[^a-z]", "", s.lower())
+    names = [norm(n) for n in (fields.get("names_seen") or []) if n and norm(n)]
     if len(set(names)) > 1:
         flags.append("name_age_mismatch")
     ages = [int(a) for a in (fields.get("ages_seen") or []) if a is not None]
@@ -48,10 +50,9 @@ def detect_fraud_signals(
             flags.append("name_age_mismatch")
 
     if policy and policy.get("MemberName") and fields.get("patient_name"):
-        p_name = policy["MemberName"].strip().lower()
-        c_name = fields["patient_name"].strip().lower()
-        # Flag if neither is a substring of the other and first tokens differ
-        if p_name.split()[0] != c_name.split()[0] and "Family" not in (policy.get("Plan") or ""):
+        p_norm = norm(policy["MemberName"])
+        c_norm = norm(fields["patient_name"])
+        if p_norm != c_norm and p_norm not in c_norm and c_norm not in p_norm and "Family" not in (policy.get("Plan") or ""):
             if "name_age_mismatch" not in flags:
                 flags.append("name_age_mismatch")
 
