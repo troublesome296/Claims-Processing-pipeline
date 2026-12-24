@@ -40,15 +40,17 @@ PYTHONPATH=. .venv/bin/pytest -q      # Unit tests (rules, fraud, validator, M7 
 .venv/bin/python eval.py --m7-only    # Fast M7 change-request eval (5 cases)
 ```
 
-### Gold-Set Evaluation Progress (`eval.py 5`, 100% Offline OCR + Deterministic Rules)
-| Iteration | Decision Accuracy | Payable MAE | Cost / Claim | Avg Latency |
-|---|---|---|---|---|
-| Initial (no OCR) | 0/5 (0.0%) | ₹46,880.00 | ₹0.00 | 5,216 ms |
-| RapidOCR v1 | 2/5 (40.0%) | ₹27,795.56 | ₹0.00 | 9,442 ms |
-| **RapidOCR v2 (current)** | **5/5 (100.0%)** | **₹2,844.44** | **₹0.00** | **8,533 ms** |
+### Gold-Set Evaluation Progress (100% Offline OCR + Deterministic Rules)
+| Run | Scope | Decision Accuracy | Payable MAE | Cost / Claim | Avg Latency |
+|---|---|---|---|---|---|
+| Initial (no OCR) | 5 claims | 0/5 (0.0%) | ₹46,880.00 | ₹0.00 | 5,216 ms |
+| RapidOCR v1 | 5 claims | 2/5 (40.0%) | ₹27,795.56 | ₹0.00 | 9,442 ms |
+| RapidOCR v2 | 5 claims | **5/5 (100.0%)** | **₹2,844.44** | ₹0.00 | 8,533 ms |
+| Full Gold Set v1 | 20 claims | 9/20 (45.0%) | ₹39,373.50 | ₹0.00 | 7,784 ms |
+| **Full Gold Set v2 (current)** | **20 claims** | **13/20 (65.0%)** | **₹25,202.67** | **₹0.00** | **8,368 ms** |
 
-Exact payable matches: `CLM001` (`₹51,300`), `CLM002` (`₹29,900`), `CLM003` (`₹83,767` within ₹0.33), `CLM004` (`₹35,700`). Zero false-positive fraud flags across `CLM001`–`CLM005`.
-Field accuracy: `patient_name` **5/5 (100%)**, `discharge_date` **5/5 (100%)**, `admission_date` **4/5 (80%)**, `diagnosis` **4/5 (80%)**.
+Exact/near-exact (< ₹1) payable matches on **11 claims** (`CLM001`, `CLM002`, `CLM003`, `CLM004`, `CLM006`, `CLM009`, `CLM010`, `CLM012`, `CLM014`, `CLM018`, `CLM019`), plus `CLM016` planted `impossible_dates` fraud caught.
+20-claim field accuracy: `discharge_date` **19/20 (95%)**, `admission_date` **18/20 (90%)**, `patient_name` **17/20 (85%)**, `diagnosis` **17/20 (85%)**.
 
 ### M7 Change Request Eval (Before vs After)
 | Metric | Before M7 | After M7 (5 new cases) |

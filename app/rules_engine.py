@@ -184,8 +184,9 @@ def adjudicate_claim(
     if not items and total_billed > 0:
         running_payable = total_billed
 
-    # Cataract sub-limit (4.3)
-    if "cataract" in diagnosis:
+    # Cataract sub-limit (4.3) — also recognize phacoemulsification / IOL procedures
+    diag_ns = diagnosis.replace(" ", "")
+    if "cataract" in diag_ns or "phaco" in diag_ns or "withiol" in diag_ns:
         cat_limit = 35000.0 if "family" in plan.lower() else (30000.0 if "senior" in plan.lower() else 40000.0)
         if running_payable > cat_limit:
             running_payable = cat_limit

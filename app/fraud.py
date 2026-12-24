@@ -38,11 +38,13 @@ def detect_fraud_signals(
         if abs(line_sum - float(total_billed)) > max(10.0, 0.02 * float(total_billed)):
             flags.append("total_mismatch")
 
-    # 4. Name / age mismatch across documents or against core policy (ignore OCR whitespace differences)
+    # 4. Name / age mismatch across documents or against core policy (fuzzy match for OCR typos like Iyer/lyer)
     import re
-    norm = lambda s: re.sub(r"[^a-z]", "", s.lower())
+    from difflib import SequenceMatcher
+    norm = lambda s: re.sub(r"[^a-z]", "", s.lower()).replace("l", "i")
+    sim = lambda a, b: SequenceMatcher(None, a, b).ratio()
     names = [norm(n) for n in (fields.get("names_seen") or []) if n and norm(n)]
-    if len(set(names)) > 1:
+    if len(names) > 1 and any(sim(names[0], n) < 0.80 for n in names[1:]):
         flags.append("name_age_mismatch")
     ages = [int(a) for a in (fields.get("ages_seen") or []) if a is not None]
     if ages and (max(ages) - min(ages) > 2):
@@ -52,7 +54,7 @@ def detect_fraud_signals(
     if policy and policy.get("MemberName") and fields.get("patient_name"):
         p_norm = norm(policy["MemberName"])
         c_norm = norm(fields["patient_name"])
-        if p_norm != c_norm and p_norm not in c_norm and c_norm not in p_norm and "Family" not in (policy.get("Plan") or ""):
+        if sim(p_norm, c_norm) < 0.80 and p_norm not in c_norm and c_norm not in p_norm and "Family" not in (policy.get("Plan") or ""):
             if "name_age_mismatch" not in flags:
                 flags.append("name_age_mismatch")
 

@@ -79,12 +79,14 @@ def test_m7_daycare_and_non_network_2027_cutoff():
 
 
 def test_db_audit_and_dup_hash_and_chat():
+    import uuid
     from app.db import init_db, upsert_claim, add_audit, register_bill_hash
     init_db()
+    h = f"hash_{uuid.uuid4().hex}"
     upsert_claim("TEST_DB_1", policy_number="P1", status="ready", decision="approve", payable_amount=1000, total_billed=1000)
     add_audit("TEST_DB_1", "tester", "unit_check", {"ok": True})
-    assert register_bill_hash("hash_abc_123", "TEST_DB_1", "bill.pdf") == []
-    assert "TEST_DB_1" in register_bill_hash("hash_abc_123", "TEST_DB_2", "bill.pdf")
+    assert register_bill_hash(h, "TEST_DB_1", "bill.pdf") == []
+    assert "TEST_DB_1" in register_bill_hash(h, "TEST_DB_2", "bill.pdf")
     client = TestClient(app)
     r = client.post("/api/claims/TEST_DB_1/chat", json={"question": "What is the payable amount?"})
     assert r.status_code == 200

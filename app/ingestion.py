@@ -210,6 +210,7 @@ def ingest_claim_files(claim_id: str, file_refs: List[str]) -> Dict[str, Any]:
         "ages_seen": [],
     }
 
+    seen_hashes = set()
     for ref in file_refs:
         local_path = download_if_url(ref, claim_id)
         fname = os.path.basename(local_path)
@@ -217,6 +218,10 @@ def ingest_claim_files(claim_id: str, file_refs: List[str]) -> Dict[str, Any]:
             continue
         fhash = sha256_file(local_path)
         file_hashes.append((fhash, fname))
+        if fhash in seen_hashes:
+            pages.append({"file": fname, "page": 1, "type": "duplicate", "text_preview": "(Duplicate page skipped)"})
+            continue
+        seen_hashes.add(fhash)
 
         ext = os.path.splitext(local_path)[1].lower()
         if ext == ".pdf":
@@ -256,6 +261,17 @@ def ingest_claim_files(claim_id: str, file_refs: List[str]) -> Dict[str, Any]:
             ext_data = _extract_structured_from_text(txt, fname)
             pages.append({"file": fname, "page": 1, "type": ptype, "text_preview": txt[:400]})
             _merge_extracted(merged, ext_data)
+
+    if merged.get("line_items"):
+        # Deduplicate identical line items coming from duplicated bill pages within the same claim
+        seen_li = set()
+        deduped = []
+        for li in merged["line_items"]:
+            key = (re.sub(r"\s+", "", str(li.get("description", "")).lower()), round(float(li.get("amount", 0)), 2))
+            if key not in seen_li:
+                seen_li.add(key)
+                deduped.append(li)
+        merged["line_items"] = deduped
 
     if merged["total_billed"] is None and merged["line_items"]:
         merged["total_billed"] = sum(i["amount"] for i in merged["line_items"])
