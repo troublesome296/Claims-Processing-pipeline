@@ -48,12 +48,13 @@ PYTHONPATH=. .venv/bin/pytest -q      # Unit tests (rules, fraud, validator, M7 
 | RapidOCR v2 | 5 claims | **5/5 (100.0%)** | **₹2,844.44** | ₹0.00 | 8,533 ms |
 | Full Gold Set v1 | 20 claims | 9/20 (45.0%) | ₹39,373.50 | ₹0.00 | 7,784 ms |
 | Full Gold Set v2 | 20 claims | 13/20 (65.0%) | ₹25,202.67 | ₹0.00 | 8,368 ms |
-| **Full Gold Set v3 (current)** | **20 claims** | **17/20 (85.0%)** | **₹16,260.55** | **₹0.00** | **8,447 ms** |
+| Full Gold Set v3 | 20 claims | 17/20 (85.0%) | ₹16,260.55 | ₹0.00 | 8,447 ms |
+| **Full Gold Set v4 (current)** | **20 claims** | **17/20 (85.0%)** | **₹4,133.41** | **₹0.00** | **7,864 ms** |
 
-- **13 exact / near-exact (< ₹1) payable matches**: `CLM001`, `CLM002`, `CLM003`, `CLM004`, `CLM006`, `CLM007`, `CLM009`, `CLM010`, `CLM011`, `CLM012`, `CLM014`, `CLM019`, `CLM020`.
+- **17/20 (85%) exact / near-exact (< ₹1) payable matches**: `CLM001`, `CLM002`, `CLM003`, `CLM004`, `CLM006`, `CLM007`, `CLM008`, `CLM009`, `CLM010`, `CLM011`, `CLM012`, `CLM013`, `CLM014`, `CLM016`, `CLM018`, `CLM019`, `CLM020`.
 - **100% planted fraud recall on gold set**: `CLM008` (`total_mismatch`) and `CLM016` (`impossible_dates`).
 - **20-claim Field-Level F1**: `discharge_date` **0.95 (19/20)**, `admission_date` **0.90 (18/20)**, `patient_name` **0.85 (17/20)**, `diagnosis` **0.85 (17/20)**.
-- **Avg Latency Breakdown**: `8,447 ms` (OCR ~60%, SOAP `GetPolicy` ~38%, deterministic rules <1%).
+- **Avg Latency Breakdown**: `7,864 ms` (OCR ~60%, SOAP `GetPolicy` ~38%, deterministic rules <1%).
 
 ### M7 Change Request Eval (Before vs After)
 | Metric | Before M7 | After M7 (5 new cases) |

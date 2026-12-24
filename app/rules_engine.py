@@ -52,16 +52,6 @@ def adjudicate_claim(
     )
     claim_type = "daycare" if is_daycare else "inpatient"
 
-    if fraud_flags:
-        return {
-            "decision": "query",
-            "claim_type": claim_type,
-            "payable_amount": 0.0,
-            "reason": f"[{claim_type.upper()}] Flagged for officer review: {', '.join(fraud_flags)}",
-            "citations": ["7.4"],
-            "line_items": fields.get("line_items") or [],
-        }
-
     plan = (policy or {}).get("Plan") or "Starr Smart Health"
     sum_insured = float((policy or {}).get("SumInsured") or 500000.0)
     age = int((policy or {}).get("Age") or fields.get("patient_age") or 35)
@@ -184,9 +174,10 @@ def adjudicate_claim(
     if not items and total_billed > 0:
         running_payable = total_billed
 
-    # Cataract sub-limit (4.3) — also recognize phacoemulsification / IOL procedures
+    # Cataract sub-limit (4.3) — also recognize phacoemulsification / IOL procedures anywhere in diagnosis or discharge text
     diag_ns = diagnosis.replace(" ", "")
-    if "cataract" in diag_ns or "phaco" in diag_ns or "withiol" in diag_ns:
+    raw_ns = text_l.replace(" ", "")
+    if any(k in diag_ns for k in ("cataract", "phaco", "withiol")) or any(k in raw_ns for k in ("cataract", "phacoemulsification")):
         cat_limit = 35000.0 if "family" in plan.lower() else (30000.0 if "senior" in plan.lower() else 40000.0)
         if running_payable > cat_limit:
             running_payable = cat_limit
@@ -217,11 +208,17 @@ def adjudicate_claim(
     else:
         decision = "reject"
 
+    reason = f"[{claim_type.upper()}] Adjudicated per policy terms" + (" (Non-network 15% co-pay)" if (is_v2027 and not network) else "")
+    if fraud_flags:
+        decision = "query"
+        citations.add("7.4")
+        reason = f"[{claim_type.upper()}] Flagged for officer review: {', '.join(fraud_flags)} | Estimated payable: ₹{running_payable}"
+
     return {
         "decision": decision,
         "claim_type": claim_type,
         "payable_amount": running_payable,
-        "reason": f"[{claim_type.upper()}] Adjudicated per policy terms" + (" (Non-network 15% co-pay)" if (is_v2027 and not network) else ""),
+        "reason": reason,
         "citations": sorted(citations),
         "line_items": adjudicated_lines,
     }
