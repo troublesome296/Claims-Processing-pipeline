@@ -10,6 +10,22 @@ import httpx
 from app.config import LLM_PROVIDER, OLLAMA_MODEL, OLLAMA_URL, OPENAI_API_KEY, GEMINI_API_KEY, UPLOAD_DIR
 from app.validator import validate_and_reconcile_extraction
 
+_OCR_ENGINE = None
+
+
+def _run_local_ocr(image_bytes: bytes) -> str:
+    global _OCR_ENGINE
+    try:
+        if _OCR_ENGINE is None:
+            from rapidocr_onnxruntime import RapidOCR
+            _OCR_ENGINE = RapidOCR()
+        result, _ = _OCR_ENGINE(image_bytes)
+        if result:
+            return "\n".join(line[1] for line in result if len(line) > 1)
+    except Exception:
+        pass
+    return ""
+
 
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
@@ -93,11 +109,11 @@ def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]
             return f"{y}-{int(mo):02d}-{int(d):02d}"
         return s
 
-    m = re.search(r"(?:Date\s*of\s*Admission|Admission\s*Date|DOA)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
+    m = re.search(r"(?:Date\s*of\s*Admission|Admission\s*Date|Admitted|DOA)\s*[:\-]?\s*\n?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
     if m:
         out["admission_date"] = norm_date(m.group(1))
 
-    m = re.search(r"(?:Date\s*of\s*Discharge|Discharge\s*Date|DOD)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
+    m = re.search(r"(?:Date\s*of\s*Discharge|Discharge\s*Date|Discharged|DOD)\s*[:\-]?\s*\n?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4})", text, re.I)
     if m:
         out["discharge_date"] = norm_date(m.group(1))
 
@@ -111,16 +127,28 @@ def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]
     if m:
         out["total_billed"] = float(m.group(1).replace(",", ""))
 
-    # Line items: lines with description + amount
-    for line in text.splitlines():
-        lm = re.match(r"^\s*([A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s*$", line)
+    # Line items: same-line OR two-line (OCR puts description on line i, amount on line i+1)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    skip_words = ("total", "grand total", "subtotal", "net payable", "bill no", "page", "amount", "particulars", "sum insured")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        lm = re.match(r"^([A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", line)
         if lm:
-            desc = lm.group(1).strip()
-            amt = float(lm.group(2).replace(",", ""))
-            if any(skip in desc.lower() for skip in ("total", "grand total", "subtotal", "net payable", "bill no", "page")):
-                continue
-            if amt > 0:
+            desc, amt = lm.group(1).strip(), float(lm.group(2).replace(",", ""))
+            if not any(s in desc.lower() for s in skip_words) and amt > 0:
                 out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
+            i += 1
+            continue
+        if i + 1 < len(lines):
+            am = re.match(r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", lines[i + 1])
+            if am and re.match(r"^[A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}$", line):
+                desc, amt = line, float(am.group(1).replace(",", ""))
+                if not any(s in desc.lower() for s in skip_words) and amt > 0:
+                    out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
+                i += 2
+                continue
+        i += 1
 
     return out
 
@@ -154,28 +182,35 @@ def ingest_claim_files(claim_id: str, file_refs: List[str]) -> Dict[str, Any]:
             doc = fitz.open(local_path)
             for idx, page in enumerate(doc):
                 txt = page.get_text() or ""
-                if not txt.strip() and LLM_PROVIDER == "ollama":
+                if not txt.strip():
                     pix = page.get_pixmap(dpi=150)
-                    vlm_out = _call_ollama_vision(
-                        pix.tobytes("png"),
-                        "Extract all text verbatim from this medical/insurance document.",
-                    )
-                    if vlm_out:
-                        txt = vlm_out
+                    img_bytes = pix.tobytes("png")
+                    if LLM_PROVIDER == "ollama":
+                        vlm_out = _call_ollama_vision(
+                            img_bytes,
+                            "Extract all text verbatim from this medical/insurance document.",
+                        )
+                        if vlm_out:
+                            txt = vlm_out
+                    if not txt.strip():
+                        txt = _run_local_ocr(img_bytes)
                 ptype = classify_page_text(txt, fname)
                 ext_data = _extract_structured_from_text(txt, f"{fname}#p{idx+1}")
                 pages.append({"file": fname, "page": idx + 1, "type": ptype, "text_preview": txt[:400]})
                 _merge_extracted(merged, ext_data)
         else:
             txt = ""
+            with open(local_path, "rb") as f:
+                img_bytes = f.read()
             if LLM_PROVIDER == "ollama":
-                with open(local_path, "rb") as f:
-                    vlm_out = _call_ollama_vision(
-                        f.read(),
-                        "Extract all text verbatim from this medical/insurance document.",
-                    )
-                    if vlm_out:
-                        txt = vlm_out
+                vlm_out = _call_ollama_vision(
+                    img_bytes,
+                    "Extract all text verbatim from this medical/insurance document.",
+                )
+                if vlm_out:
+                    txt = vlm_out
+            if not txt.strip():
+                txt = _run_local_ocr(img_bytes)
             ptype = classify_page_text(txt, fname)
             ext_data = _extract_structured_from_text(txt, fname)
             pages.append({"file": fname, "page": 1, "type": ptype, "text_preview": txt[:400]})
