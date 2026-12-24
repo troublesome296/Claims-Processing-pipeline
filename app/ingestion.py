@@ -174,32 +174,52 @@ def _extract_structured_from_text(text: str, source_file: str) -> Dict[str, Any]
                 out["diagnosis"] = cand
                 break
 
-    # Total billed (exclude subtotal/amount lines)
-    m = re.search(r"(?:Total\s*Billed|Grand\s*Total|Total\s*Amount|Net\s*Payable|\bTotal\b)\s*[:\-]?\s*\n?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{4,})", text, re.I)
-    if m:
-        out["total_billed"] = float(m.group(1).replace(",", ""))
+    # Total billed (handle both "TOTAL\n84,900.00" AND reversed-column "97,250.00\nTOTAL")
+    for idx_l, ln in enumerate(lines):
+        low = re.sub(r"\s+", "", ln.lower())
+        if low in ("total", "total:", "totalbilled", "grandtotal", "totalamount", "netpayable") or low.startswith("grandtotal") or low.startswith("totalbilled"):
+            dm = re.search(r"(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{4,})", ln)
+            if dm:
+                out["total_billed"] = float(dm.group(1).replace(",", ""))
+                break
+            if amt_before_part and idx_l > 0:
+                pm = re.match(r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{4,})$", lines[idx_l - 1])
+                if pm:
+                    out["total_billed"] = float(pm.group(1).replace(",", ""))
+                    break
+            if idx_l + 1 < len(lines):
+                nm = re.match(r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{4,})$", lines[idx_l + 1])
+                if nm:
+                    out["total_billed"] = float(nm.group(1).replace(",", ""))
+                    break
+            if idx_l > 0:
+                pm = re.match(r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{4,})$", lines[idx_l - 1])
+                if pm:
+                    out["total_billed"] = float(pm.group(1).replace(",", ""))
+                    break
 
-    # Line items: handle same-line, (desc then amt), AND reversed-OCR (amt then desc)
+    # Line items: handle same-line, (desc then amt), AND reversed-OCR (amt then desc); allow trailing OCR periods
     skip_words = ("total", "grandtotal", "subtotal", "netpayable", "billno", "page", "amount", "particulars", "suminsured", "gstin", "admitted", "discharged")
     amt_re = r"^(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$"
-    desc_re = r"^[A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}$"
+    desc_re = r"^[A-Za-z][A-Za-z0-9\s\-\/\(\)&\.]{2,50}$"
     i = 0
     # Only parse line items on bill-like pages
     if "particulars" in re.sub(r"\s+", "", text.lower()) or "finalbill" in re.sub(r"\s+", "", text.lower()):
         while i < len(lines):
-            line = lines[i]
-            lm = re.match(r"^([A-Za-z][A-Za-z0-9\s\-\/\(\)&]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", line)
+            line = lines[i].rstrip(".,:; ")
+            lm = re.match(r"^([A-Za-z][A-Za-z0-9\s\-\/\(\)&\.]{2,50}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2}|[\d,]{3,})$", line)
             if lm:
-                desc, amt = lm.group(1).strip(), float(lm.group(2).replace(",", ""))
+                desc, amt = lm.group(1).strip(" .,:;"), float(lm.group(2).replace(",", ""))
                 dn = re.sub(r"\s+", "", desc.lower())
                 if not any(s in dn for s in skip_words) and amt > 0:
                     out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
                 i += 1
                 continue
             if amt_before_part and i + 1 < len(lines):
-                am = re.match(amt_re, line)
-                if am and re.match(desc_re, lines[i + 1]):
-                    desc, amt = lines[i + 1], float(am.group(1).replace(",", ""))
+                am = re.match(amt_re, lines[i])
+                cand_desc = lines[i + 1].rstrip(".,:; ")
+                if am and re.match(desc_re, cand_desc):
+                    desc, amt = cand_desc, float(am.group(1).replace(",", ""))
                     dn = re.sub(r"\s+", "", desc.lower())
                     if not any(s in dn for s in skip_words) and amt > 0:
                         out["line_items"].append({"description": desc, "amount": amt, "source_file": source_file})
