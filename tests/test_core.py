@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.rules_engine import adjudicate_claim
 from app.fraud import detect_fraud_signals
+from app.validator import validate_and_reconcile_extraction
 
 
 def test_non_payable_and_copay():
@@ -39,3 +40,18 @@ def test_eval_hook_endpoint():
     client = TestClient(app)
     r = client.get("/api/metrics")
     assert r.status_code == 200
+
+
+def test_validator_catches_hallucination_and_reconciles():
+    ai_fields = {
+        "patient_name": "Hallucinated Person",
+        "admission_date": "2026-10-05",
+        "discharge_date": "2026-10-01",
+        "total_billed": None,
+        "line_items": [{"description": "Room Rent", "amount": 5000}],
+    }
+    cleaned, warnings = validate_and_reconcile_extraction(ai_fields, "Patient Name: Geeta Menon\nRoom Rent 5000")
+    assert "ai_date_inversion_detected" in warnings
+    assert "ungrounded_patient_name" in warnings
+    assert "total_billed_reconciled_from_lines" in warnings
+    assert cleaned["total_billed"] == 5000.0

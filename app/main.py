@@ -1,7 +1,7 @@
 import json
 import os
 from typing import Any, Dict, List, Optional
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from app.config import ENABLE_EVAL_HOOK
@@ -29,6 +29,10 @@ class OverrideRequest(BaseModel):
     payable_amount: float
     reason: str
     officer: str = "officer_1"
+
+
+class ChatRequest(BaseModel):
+    question: str
 
 
 @app.post("/api/eval/claims")
@@ -121,6 +125,55 @@ def api_metrics() -> Dict[str, Any]:
         "queued_or_processing": len([c for c in claims if c["status"] in ("queued", "processing")]),
         "avg_latency_ms": avg_ms,
     }
+
+
+@app.post("/api/claims/upload")
+async def api_upload_claim(
+    bg: BackgroundTasks,
+    claim_id: str = Form(...),
+    policy_number: str = Form(...),
+    files: List[UploadFile] = File(...),
+) -> Dict[str, str]:
+    from pathlib import Path
+    from app.config import UPLOAD_DIR
+    dest_dir = Path(UPLOAD_DIR) / claim_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    saved_paths: List[str] = []
+    for f in files:
+        dest = dest_dir / (f.filename or "upload.pdf")
+        dest.write_bytes(await f.read())
+        saved_paths.append(str(dest))
+    upsert_claim(claim_id, policy_number=policy_number, status="queued", progress=f"0/{len(saved_paths)}")
+    bg.add_task(process_claim_job, claim_id, policy_number, saved_paths)
+    return {"status_url": f"/api/eval/claims/{claim_id}", "claim_id": claim_id}
+
+
+@app.post("/api/claims/{claim_id}/chat")
+def api_claim_chat(claim_id: str, req: ChatRequest) -> Dict[str, Any]:
+    """Grounded officer chat on a single claim's documents and adjudication."""
+    c = get_claim(claim_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Claim not found")
+    f = c.get("fields") or {}
+    lines = c.get("line_items") or []
+    flags = c.get("fraud_flags") or []
+    q = req.question.lower()
+    if "fraud" in q or "flag" in q:
+        ans = f"Fraud/quality signals for {claim_id}: {', '.join(flags) if flags else 'None detected'}."
+    elif "payable" in q or "amount" in q or "deduct" in q:
+        ans = (
+            f"Decision: {c.get('decision')}, Payable: ₹{c.get('payable_amount')} "
+            f"(Billed: ₹{c.get('total_billed')}). Citations: {', '.join(c.get('citations') or [])}."
+        )
+    elif "line" in q or "item" in q:
+        ans = "; ".join(f"{l['description']}: ₹{l['payable']}/{l['billed']} ({l['reason']})" for l in lines) or "No line items."
+    else:
+        ans = (
+            f"Claim {claim_id} | Patient: {f.get('patient_name')}, Diagnosis: {f.get('diagnosis')}, "
+            f"Stay: {f.get('admission_date')} to {f.get('discharge_date')}, "
+            f"Decision: {c.get('decision')} (₹{c.get('payable_amount')})."
+        )
+    return {"claim_id": claim_id, "answer": ans, "grounded": True}
 
 
 @app.get("/")

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import fitz  # PyMuPDF
 import httpx
 from app.config import LLM_PROVIDER, OLLAMA_MODEL, OLLAMA_URL, OPENAI_API_KEY, GEMINI_API_KEY, UPLOAD_DIR
+from app.validator import validate_and_reconcile_extraction
 
 
 def sha256_file(path: str) -> str:
@@ -183,7 +184,9 @@ def ingest_claim_files(claim_id: str, file_refs: List[str]) -> Dict[str, Any]:
     if merged["total_billed"] is None and merged["line_items"]:
         merged["total_billed"] = sum(i["amount"] for i in merged["line_items"])
 
-    return {"pages": pages, "fields": merged, "file_hashes": file_hashes}
+    all_text = "\n".join(p.get("text_preview", "") for p in pages)
+    merged, val_warnings = validate_and_reconcile_extraction(merged, all_text)
+    return {"pages": pages, "fields": merged, "file_hashes": file_hashes, "validation_warnings": val_warnings}
 
 
 def _merge_extracted(merged: Dict[str, Any], ext: Dict[str, Any]) -> None:
